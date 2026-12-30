@@ -4,7 +4,8 @@ An independent reproduction of Table 8 of *LLM-JEPA: Large Language Models Meet 
 Predictive Architectures* (Huang et al., 2025): LoRA against full fine-tuning of Llama-3.2-1B-Instruct
 on NL-RX-SYNTH, with the usual next-token loss and with the JEPA loss added.
 
-**Status:** the code is written and tested on a miniature model. No table cell has been run yet.
+**Status:** the code is tested on a miniature model, and on CPU with a few examples on the real one. It has
+not run on a GPU yet, and no table cell has been produced.
 
 All code here is our own. The paper leaves some settings out; those were looked up in the authors'
 published implementation and are listed under [Decisions](#decisions).
@@ -38,6 +39,8 @@ There are 12 cells (LoRA rank 32, 64, 128, 256, 512 and full fine-tuning, each w
     uv venv --python 3.12 .venv
     uv pip install --python .venv/bin/python -r requirements-dev.txt
     .venv/bin/python -m pytest
+
+If ROS is sourced in your shell, run the tests with `env -u PYTHONPATH` in front.
 
 To run on Kaggle, accept the Llama 3.2 licence on
 [its Kaggle page](https://www.kaggle.com/models/metaresearch/llama-3.2) once, then commit, push and:
