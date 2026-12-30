@@ -1,0 +1,14 @@
+# third-party material, kept locally only
+reference/
+docs/
+
+# generated
+data/
+outputs/
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+.vscode/
+.ruff_cache/

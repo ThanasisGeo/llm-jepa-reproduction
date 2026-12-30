@@ -1,0 +1,4 @@
+# torch is not pinned here: Kaggle's preinstalled CUDA build is used there.
+transformers==4.55.2
+peft==0.17.0
+numpy
