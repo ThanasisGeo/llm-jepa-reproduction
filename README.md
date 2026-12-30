@@ -4,8 +4,8 @@ An independent reproduction of Table 8 of *LLM-JEPA: Large Language Models Meet 
 Predictive Architectures* (Huang et al., 2025): LoRA against full fine-tuning of Llama-3.2-1B-Instruct
 on NL-RX-SYNTH, with the usual next-token loss and with the JEPA loss added.
 
-**Status:** the code is tested on a miniature model, and on CPU with a few examples on the real one. It has
-not run on a GPU yet, and no table cell has been produced.
+**Status:** full fine-tuning works on Kaggle's two T4 GPUs, checked with 10 training steps for both losses. LoRA has
+only been tested on a CPU. No table cell has been produced yet.
 
 All code here is our own. The paper leaves some settings out; those were looked up in the authors'
 published implementation. [DECISIONS.md](DECISIONS.md) lists every choice with its source, and what is still open.

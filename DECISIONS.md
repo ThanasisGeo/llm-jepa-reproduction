@@ -15,7 +15,7 @@ numbers in brackets, for example `(D5)`.
 | [D2](#d2-dataset-and-split) | Data | NL-RX-SYNTH, 8,000 / 2,000 | paper + code | settled |
 | [D3](#d3-learning-rate-epochs-and-λ) | Learning rate, epochs, λ | 2e-5, 4, 1 | paper | settled |
 | [D4](#d4-number-of-predictor-tokens-k) | Predictor tokens k | 1 | paper, contradictory | decided |
-| [D5](#d5-which-tokens-the-model-learns-from) | Tokens in the next-token loss | proposal: run both `all` and `answer` | code | **open** |
+| [D5](#d5-which-tokens-the-model-learns-from) | Tokens in the next-token loss | proposal: `all` first, then decide on `answer` | code | **open** |
 | [D6](#d6-the-jepa-term) | JEPA term | 1 − cosine | paper + code | settled |
 | [D7](#d7-batch-size) | Batch size | 128 | code | settled |
 | [D8](#d8-scale-of-the-jepa-loss) | Scale of the JEPA loss | summed over groups of 32 | code | settled |
@@ -80,7 +80,8 @@ the spread between seeds, so our runs will probably not settle it either.
 
 ## D5 Which tokens the model learns from
 
-**Open. Proposal: run the table twice, with `--labels all` (what the authors ran) and `--labels answer` (what they
+**Open. Proposal: run `--labels all` (what the authors ran) first. Every run records both exact match and "starts with
+the right regex", which shows how much of a gap comes from not stopping. Then decide on `--labels answer` (what they
 probably meant).**
 
 | `--labels` | Prompt | Regex | End token after the regex |
@@ -117,7 +118,7 @@ person, the pull request is still open, and it does not cover LoRA.
 - For: it is the usual way to fine-tune, it is very probably what the authors intended, and it scores best.
 - Against using it alone: it is a different experiment. We would expect about 86% for both methods in full fine-tuning,
   which would neither confirm nor contradict Table 8.
-- Hence both. `all` tests whether Table 8 can be reproduced; `answer` tests whether its conclusion holds without the
+- The two answer different questions. `all` tests whether Table 8 can be reproduced; `answer` tests whether its conclusion holds without the
   end-token problem. The LoRA ranks with a trained end token are, as far as we know, untested.
 - The report never mixes runs with different labels.
 
@@ -189,11 +190,19 @@ is merged into bf16 weights before scoring.**
   on four examples was 410. fp16 also has more digits than bf16. The remaining risk is in the gradients, which can
   overflow or vanish. They are therefore scaled, and a step that overflows is repeated with a lower scale. Repeats are
   recorded in the results.
-- T4 GPUs have no bf16 hardware. A published test on a Kaggle T4 found fp16
-  [4.3 times faster](https://earino.github.io/applied-deep-learning/site/blog/05_bf16_on_t4.html), with another model.
+- *Speed.* T4 GPUs have no bf16 hardware. Our smoke test (full fine-tuning, 10 of 252 steps, micro-batch 8 per GPU):
 
+  | | fp16 | bf16 |
+  |---|---|---|
+  | Baseline, seconds per step | 4.1 | 23.1 |
+  | JEPA, seconds per step | 9.6 | 47.6 |
+  | Baseline, next-token loss at step 10 | 0.701 | 0.734 |
+  | JEPA, next-token loss at step 10 | 0.693 | 0.694 |
+
+  A full JEPA run would take about 40 minutes in fp16 and over 3 hours in bf16. Ten steps cannot show whether the
+  choice changes the final accuracy.
 - *Is the comparison fair?* Between baseline and JEPA, yes: both use the same types in every cell. Against the paper,
-  storage is the same and only the arithmetic differs. The smoke test compares fp16 and bf16 directly.
+  storage is the same and only the arithmetic differs.
 - *Merging.* The authors add the trained adapters to bf16 weights before scoring, which rounds small changes away. We
   do the same (`--merge-dtype bf16`); merging in fp16 could have given our LoRA cells a small advantage.
 - *Between full fine-tuning and LoRA, not quite*, in the paper as well as here: LoRA trains in fp32 and full fine-tuning
