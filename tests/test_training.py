@@ -8,7 +8,7 @@ import torch
 
 from llmjepa.config import RunConfig
 from llmjepa.data import TrainSet, load_split
-from llmjepa.modeling import Objective, load
+from llmjepa.modeling import Objective, load, merge_adapters
 from llmjepa.train import accumulate, objective_scale, step_batches, train
 
 
@@ -44,6 +44,17 @@ def test_full_batch_loss_matches_transformers(tiny_model_dir):
 def test_lora_trains_only_adapters(tiny_model_dir):
     _, model = gradient(RunConfig(method="jepa", rank=8, model=tiny_model_dir, amp="none"))
     assert all("lora_" in n for n, p in model.named_parameters() if p.requires_grad)
+
+
+def test_adapters_are_merged_in_the_chosen_type(tiny_model_dir):
+    _, model = load(RunConfig(method="baseline", rank=8, model=tiny_model_dir, amp="fp16"))
+    layer = model.get_base_model().model.layers[0].mlp.up_proj
+    torch.nn.init.normal_(layer.lora_B["default"].weight, std=1e-2)
+    weight, delta = layer.base_layer.weight.detach().clone(), layer.get_delta_weight("default")
+    merged = merge_adapters(model, torch.bfloat16).model.layers[0].mlp.up_proj.weight
+    assert merged.dtype == torch.bfloat16
+    assert torch.equal(merged, (weight.bfloat16().float() + delta).bfloat16())
+    assert not torch.equal(merged.float(), weight.bfloat16().float())
 
 
 def test_schedule_matches_paper():

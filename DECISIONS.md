@@ -14,14 +14,14 @@ numbers in brackets, for example `(D5)`.
 | [D1](#d1-model-and-weights) | Model | Llama-3.2-1B-Instruct, ungated copy | paper + ours | settled |
 | [D2](#d2-dataset-and-split) | Data | NL-RX-SYNTH, 8,000 / 2,000 | paper + code | settled |
 | [D3](#d3-learning-rate-epochs-and-λ) | Learning rate, epochs, λ | 2e-5, 4, 1 | paper | settled |
-| [D4](#d4-number-of-predictor-tokens-k) | Predictor tokens k | 1 | paper, contradictory | **open** |
-| [D5](#d5-which-tokens-the-model-learns-from) | Tokens in the next-token loss | all but the end token | code | **open** |
+| [D4](#d4-number-of-predictor-tokens-k) | Predictor tokens k | 1 | paper, contradictory | decided |
+| [D5](#d5-which-tokens-the-model-learns-from) | Tokens in the next-token loss | proposal: run both `all` and `answer` | code | **open** |
 | [D6](#d6-the-jepa-term) | JEPA term | 1 − cosine | paper + code | settled |
 | [D7](#d7-batch-size) | Batch size | 128 | code | settled |
 | [D8](#d8-scale-of-the-jepa-loss) | Scale of the JEPA loss | summed over groups of 32 | code | settled |
 | [D9](#d9-optimizer) | Optimizer | AdamW, linear decay, clipping at 1 | code | settled |
 | [D10](#d10-lora) | LoRA | alpha 2 × rank, dropout 0.1 | code, checked against paper | settled |
-| [D11](#d11-number-precision) | Precision | bf16 storage, fp16 arithmetic | code + ours | **open** |
+| [D11](#d11-number-precision) | Precision | bf16 storage, fp16 arithmetic | code + ours | decided |
 | [D12](#d12-which-model-is-scored) | Model that is scored | the last one | ours | settled |
 | [D13](#d13-settings-tuned-on-the-test-set) | Settings tuned on test data | inherited | paper + code | known limitation |
 | [D14](#d14-scoring) | Scoring | greedy, exact match | paper + code | settled |
@@ -63,7 +63,7 @@ numbers in brackets, for example `(D5)`.
 
 ## D4 Number of predictor tokens (k)
 
-**k = 1 in all JEPA cells. Open: also run full fine-tuning with k = 0?**
+**k = 1 in all JEPA cells.**
 
 k extra tokens are added after the sentence, and the embedding of the last one is compared with the regex
 (p. 4, "The predictor"). The paper contradicts itself on the value used for full fine-tuning:
@@ -80,19 +80,46 @@ the spread between seeds, so our runs will probably not settle it either.
 
 ## D5 Which tokens the model learns from
 
-**`--labels all`: every token of the prompt and the answer, except the end-of-turn token.
-Open: also run `--labels answer`?**
+**Open. Proposal: run the table twice, with `--labels all` (what the authors ran) and `--labels answer` (what they
+probably meant).**
 
-- The paper does not say. Eq. 1 (p. 3) is written for the whole sequence.
-- The authors' code first computes labels for the answer only, but then uses a batching helper
-  ([finetune.py#L931](https://github.com/galilai-group/llm-jepa/blob/ea0017c654ad917066ff32afc88276bea8ca5f7e/finetune.py#L931)) that replaces them with a copy of the input. The helper leaves
-  out padding, and the padding token was set to the end-of-turn token
-  ([finetune.py#L451](https://github.com/galilai-group/llm-jepa/blob/ea0017c654ad917066ff32afc88276bea8ca5f7e/finetune.py#L451)), so that one is left out as well.
-- An option that keeps the answer-only labels was added in April 2026
-  ([finetune.py#L928](https://github.com/galilai-group/llm-jepa/blob/ea0017c654ad917066ff32afc88276bea8ca5f7e/finetune.py#L928)), after the paper. It is off by default, so we assume that Table 8 was
-  made without it.
-- Consequences: only about 20% of the tokens trained on belong to the regex, and nothing in training teaches the
-  model to stop after it. `--labels answer` trains on the regex and the end token only.
+| `--labels` | Prompt | Regex | End token after the regex |
+|---|---|---|---|
+| `all` (default) | trained | trained | **not trained** |
+| `all_end` | trained | trained | trained |
+| `answer` | not trained | trained | trained |
+
+**What the authors ran.** The paper does not say; Eq. 1 (p. 3) is written for the whole sequence. Their code first
+computes labels for the regex only, but then uses a batching helper ([finetune.py#L931](https://github.com/galilai-group/llm-jepa/blob/ea0017c654ad917066ff32afc88276bea8ca5f7e/finetune.py#L931))
+that replaces them with a copy of the input. The helper leaves out padding, and the padding token was set to the
+end-of-turn token ([finetune.py#L451](https://github.com/galilai-group/llm-jepa/blob/ea0017c654ad917066ff32afc88276bea8ca5f7e/finetune.py#L451)), so the end token is left out too. An option that
+keeps the intended labels came in April 2026 ([finetune.py#L928](https://github.com/galilai-group/llm-jepa/blob/ea0017c654ad917066ff32afc88276bea8ca5f7e/finetune.py#L928)), after the paper, and is
+off by default. So Table 8 was almost certainly made with `all`.
+
+**What it does to the results.** A lot. An independent rerun of full fine-tuning (5 seeds) is described in
+[pull request 11](https://github.com/galilai-group/llm-jepa/pull/11) on the authors' repository, with
+[predictions published](https://github.com/GonzaloFuentes1/llm-jepa-sigreg/tree/e7401a7). We re-scored those
+predictions against our own test set and got the same numbers:
+
+| Labels | Baseline, exact match | JEPA (λ = 1), exact match | Outputs that start with the right regex |
+|---|---|---|---|
+| `all` | 54.55 ± 6.46 | 71.64 ± 2.38 | 84% for both |
+| `all_end` | 83.74 ± 0.27 | 83.85 ± 0.51 | 84% for both |
+| `answer` | 86.37 ± 0.26 | 86.27 ± 0.50 | 86% for both |
+| *Paper* | *57.29 ± 5.32* | *70.42 to 71.46* | *not reported* |
+
+With `all`, both methods find the right regex equally often. The baseline more often fails to stop after it, and exact
+match counts that as wrong. Once the end token is trained, JEPA's advantage disappears. This rerun comes from one
+person, the pull request is still open, and it does not cover LoRA.
+
+**Comment on `--labels answer`.**
+
+- For: it is the usual way to fine-tune, it is very probably what the authors intended, and it scores best.
+- Against using it alone: it is a different experiment. We would expect about 86% for both methods in full fine-tuning,
+  which would neither confirm nor contradict Table 8.
+- Hence both. `all` tests whether Table 8 can be reproduced; `answer` tests whether its conclusion holds without the
+  end-token problem. The LoRA ranks with a trained end token are, as far as we know, untested.
+- The report never mixes runs with different labels.
 
 ## D6 The JEPA term
 
@@ -128,7 +155,7 @@ Open: also run `--labels answer`?**
 - Not in the paper. It is a side effect in the authors' code: with the Trainer version they pin, a custom loss has to
   divide by the number of accumulation steps itself, and theirs does not
   ([finetune.py#L678](https://github.com/galilai-group/llm-jepa/blob/ea0017c654ad917066ff32afc88276bea8ca5f7e/finetune.py#L678); `transformers` 4.55.2, `trainer.py`, line 3836). So 4 groups of
-  8 × 4 = 32 are added up, and the total loss, not only the JEPA term, is 4 times larger than the average.
+  8 × 4 = 32 are added up ([pull request 13](https://github.com/galilai-group/llm-jepa/pull/13) reports the same), and the total loss, not only the JEPA term, is 4 times larger than the average.
 - AdamW is largely insensitive to a constant factor, and gradients are clipped to length 1 (D9), so we expect a small
   effect. We copy it to be safe. `--jepa-group 0` gives the plain average.
 - The next-token loss is averaged over all tokens of the batch. The authors average within each small batch first
@@ -149,8 +176,8 @@ The paper does not mention any of this. The authors set nothing, so these are th
 
 ## D11 Number precision
 
-**Full fine-tuning: weights stored in bf16. LoRA: adapters in fp32, frozen weights in the arithmetic type.
-Open: arithmetic in fp16 or bf16 (`--amp`), to be decided after timing both.**
+**Arithmetic in fp16 (`--amp fp16`). Full fine-tuning stores its weights in bf16. LoRA keeps its adapters in fp32 and
+is merged into bf16 weights before scoring.**
 
 - The paper does not mention precision. The authors use bf16 for storage and arithmetic
   ([finetune.py#L486](https://github.com/galilai-group/llm-jepa/blob/ea0017c654ad917066ff32afc88276bea8ca5f7e/finetune.py#L486), [#L982](https://github.com/galilai-group/llm-jepa/blob/ea0017c654ad917066ff32afc88276bea8ca5f7e/finetune.py#L982)).
@@ -164,6 +191,13 @@ Open: arithmetic in fp16 or bf16 (`--amp`), to be decided after timing both.**
   recorded in the results.
 - T4 GPUs have no bf16 hardware. A published test on a Kaggle T4 found fp16
   [4.3 times faster](https://earino.github.io/applied-deep-learning/site/blog/05_bf16_on_t4.html), with another model.
+
+- *Is the comparison fair?* Between baseline and JEPA, yes: both use the same types in every cell. Against the paper,
+  storage is the same and only the arithmetic differs. The smoke test compares fp16 and bf16 directly.
+- *Merging.* The authors add the trained adapters to bf16 weights before scoring, which rounds small changes away. We
+  do the same (`--merge-dtype bf16`); merging in fp16 could have given our LoRA cells a small advantage.
+- *Between full fine-tuning and LoRA, not quite*, in the paper as well as here: LoRA trains in fp32 and full fine-tuning
+  in bf16. The paper's remark that rank 512 matches full fine-tuning should be read with that in mind.
 
 ## D12 Which model is scored
 

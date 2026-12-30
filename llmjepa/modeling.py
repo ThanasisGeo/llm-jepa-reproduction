@@ -40,6 +40,14 @@ def load(cfg: RunConfig):
     return tokenizer, model
 
 
+def merge_adapters(model, dtype: torch.dtype):
+    """Add the adapters to the weights in `dtype`; in bf16 small changes are rounded away. (D11)"""
+    for name, parameter in model.named_parameters():
+        if "lora_" not in name:
+            parameter.data = parameter.data.to(dtype)
+    return model.merge_and_unload()
+
+
 class Objective(nn.Module):
     """Computes sums (not means) so the caller can normalise over the whole batch.
 

@@ -25,14 +25,19 @@ class RunConfig:
 
     # Not stated in the paper
     batch_size: int = 128  # global, across all GPUs and accumulation steps (D7)
-    labels: str = "all"  # "all": prompt + answer, no end token; "answer": answer + end token (D5)
+    # Tokens the next-token loss is computed on (D5):
+    #   "all"      prompt and answer, but never the end token
+    #   "all_end"  prompt and answer, with the end token
+    #   "answer"   answer and its end token only
+    labels: str = "all"
     jepa_group: int = 32  # JEPA loss is summed over groups of this many examples; 0 = plain mean (D8)
     lora_alpha_ratio: float = 2.0  # (D10)
     lora_dropout: float = 0.1
 
     # Numerics (D11)
-    amp: str = "bf16"  # "bf16", "fp16" or "none"
+    amp: str = "fp16"  # "bf16", "fp16" or "none"
     full_dtype: str = "bf16"  # storage type of the weights in full fine-tuning
+    merge_dtype: str = "bf16"  # type in which LoRA adapters are added to the weights before scoring
 
     # Debugging: 0 means everything
     limit_train: int = 0
@@ -50,9 +55,10 @@ class RunConfig:
     def __post_init__(self):
         for name, allowed in {
             "method": ("baseline", "jepa"),
-            "labels": ("all", "answer"),
+            "labels": ("all", "all_end", "answer"),
             "amp": ("bf16", "fp16", "none"),
             "full_dtype": ("bf16", "fp32"),
+            "merge_dtype": ("bf16", "fp32"),
         }.items():
             if getattr(self, name) not in allowed:
                 raise ValueError(f"{name} must be one of {allowed}, got {getattr(self, name)!r}")
@@ -61,6 +67,8 @@ class RunConfig:
             self.lam, self.k, self.jepa_group = 0.0, 0, 0
         if self.rank > 0:
             self.full_dtype = "bf16"
+        else:
+            self.merge_dtype = "bf16"
 
     def identity(self) -> dict:
         return {k: v for k, v in dataclasses.asdict(self).items() if k not in self.NOT_IDENTITY}

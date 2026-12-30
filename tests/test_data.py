@@ -24,6 +24,7 @@ def test_label_modes(tokenizer):
 
     everything = make_labels(ids, len(prompt), end, "all")
     assert everything.count(-100) == ids.count(end) == 3
+    assert make_labels(ids, len(prompt), end, "all_end") == ids
     answer = [t for t in make_labels(ids, len(prompt), end, "answer") if t != -100]
     assert tokenizer.decode(answer) == ex.regex + END
 

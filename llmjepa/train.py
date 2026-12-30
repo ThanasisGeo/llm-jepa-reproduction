@@ -22,7 +22,7 @@ from torch.nn.parallel import DistributedDataParallel
 from .config import RunConfig, add_config_args, config_from_args
 from .data import TrainSet, load_split
 from .evaluate import predict
-from .modeling import DTYPES, Objective, load
+from .modeling import DTYPES, Objective, load, merge_adapters
 
 MAX_RETRIES = 50
 
@@ -178,7 +178,7 @@ def main():
     del objective
     model.gradient_checkpointing_disable()
     if cfg.rank:
-        model = model.merge_and_unload()
+        model = merge_adapters(model, DTYPES[cfg.merge_dtype])
     if cfg.amp != "none":
         model.to(DTYPES[cfg.amp])
     if device.type == "cuda":

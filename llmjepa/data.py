@@ -99,6 +99,8 @@ def make_labels(ids: list[int], prompt_length: int, end_id: int, mode: str) -> l
     """Targets of the next-token loss; -100 marks tokens that are left out. (D5)"""
     if mode == "all":
         return [-100 if t == end_id else t for t in ids]
+    if mode == "all_end":
+        return list(ids)
     return [-100] * prompt_length + ids[prompt_length:]
 
 

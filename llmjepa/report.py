@@ -37,7 +37,7 @@ def main():
     # Runs with different settings must never be averaged together.
     groups = defaultdict(lambda: defaultdict(dict))
     settings = ("lr", "epochs", "batch_size", "labels", "lora_alpha_ratio", "lora_dropout",
-                "amp", "full_dtype", "max_new_tokens")  # fmt: skip
+                "amp", "full_dtype", "merge_dtype", "max_new_tokens")  # fmt: skip
     jepa_settings = ("lam", "k", "jepa_group")
     for r in records:
         variant = "" if r["method"] == "baseline" else " ".join(f"{s}={r[s]}" for s in jepa_settings)
