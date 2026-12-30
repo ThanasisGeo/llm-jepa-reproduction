@@ -87,6 +87,25 @@ def test_run_id_ignores_hardware_settings():
     assert RunConfig(method="baseline", k=1).run_id() == RunConfig(method="baseline", k=0).run_id()
 
 
+@pytest.mark.parametrize("rank", ["0", "8"])
+def test_two_processes_match_one(tiny_model_dir, tmp_path, rank):
+    """The summed gradient, and with it every later loss, must not depend on the number of GPUs."""
+    results = tmp_path / "results.jsonl"
+    for processes in ("1", "2"):
+        command = [
+            sys.executable, "-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={processes}",
+            "-m", "llmjepa.train", "--method", "jepa", "--rank", rank, "--model", tiny_model_dir, "--amp", "none",
+            "--full-dtype", "fp32", "--lora-dropout", "0", "--lr", "1e-2", "--batch-size", "8", "--epochs", "1",
+            "--limit-train", "24", "--limit-test", "2", "--max-new-tokens", "2",
+            "--results", str(results), "--outputs", str(tmp_path),
+        ]  # fmt: skip
+        subprocess.run(command, check=True, timeout=60)
+    one, two = (json.loads(line)["history"][-1] for line in results.read_text().splitlines())
+    assert one["step"] == two["step"] == 3
+    for key in ("lm", "jepa", "grad_norm"):
+        assert one[key] == pytest.approx(two[key], rel=1e-3, abs=2e-3)
+
+
 def test_two_process_sweep_runs_and_resumes(tiny_model_dir, tmp_path):
     results = tmp_path / "results.jsonl"
     command = [

@@ -17,7 +17,6 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.distributed as dist
-from torch.nn.parallel import DistributedDataParallel
 
 from .config import RunConfig, add_config_args, config_from_args
 from .data import TrainSet, load_split
@@ -52,27 +51,30 @@ def step_batches(n: int, cfg: RunConfig, world: int):
 
 
 def accumulate(objective, data: TrainSet, index, cfg: RunConfig, rank: int, world: int, device, loss_scale=1.0):
-    """Accumulate the gradient of one global batch; return the (local) LM and JEPA loss terms."""
+    """Accumulate the gradient of one global batch; return this GPU's share of both loss terms."""
     tokens = data.target_count(index)
     scale = objective_scale(cfg, len(index))
     mine = index[rank::world]
     chunks = [mine[i : i + cfg.micro_batch] for i in range(0, len(mine), cfg.micro_batch)]
     totals = torch.zeros(2, device=device)
-    autocast = (
-        torch.autocast(device.type, dtype=DTYPES[cfg.amp]) if cfg.amp != "none" else contextlib.nullcontext()
-    )
-    for n, chunk in enumerate(chunks):
+    autocast = contextlib.nullcontext()
+    if cfg.amp != "none":
+        # Caching would keep a second, converted copy of all the weights in memory.
+        autocast = torch.autocast(device.type, dtype=DTYPES[cfg.amp], cache_enabled=False)
+    for chunk in chunks:
         batch = {k: v.to(device) for k, v in data.batch(chunk).items()}
-        last = n == len(chunks) - 1
-        sync = contextlib.nullcontext() if last or world == 1 else objective.no_sync()
-        with sync:
-            with autocast:
-                ce, distance = objective(**batch)
-            lm, jepa = ce / tokens, distance / len(index)
-            # DDP averages over processes; multiply by their number to get the sum.
-            loss = scale * (lm + cfg.lam * jepa) * world
-            (loss * loss_scale).backward()
+        with autocast:
+            ce, distance = objective(**batch)
+        lm, jepa = ce / tokens, distance / len(index)
+        loss = scale * (lm + cfg.lam * jepa)
+        (loss * loss_scale).backward()
         totals += torch.stack([lm.detach(), jepa.detach()])
+    if world > 1:
+        # Done here instead of by DistributedDataParallel, which needs a buffer as large as all
+        # gradients. Full fine-tuning does not fit on a T4 with it.
+        for parameter in objective.parameters():
+            if parameter.grad is not None:
+                dist.all_reduce(parameter.grad)
     return totals
 
 
@@ -94,7 +96,7 @@ def train(objective, data: TrainSet, cfg: RunConfig, rank: int, world: int, devi
             losses = accumulate(objective, data, index, cfg, rank, world, device, loss_scale)
             if loss_scale != 1.0:
                 torch._foreach_div_([p.grad for p in params if p.grad is not None], loss_scale)
-            # The gradients are already averaged over the GPUs, so all of them take the same branch.
+            # The gradients are already summed over the GPUs, so all of them take the same branch.
             norm = torch.nn.utils.clip_grad_norm_(params, 1.0)
             finite = bool(torch.isfinite(norm))
             if finite:
@@ -175,10 +177,9 @@ def main():
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     objective = Objective(model)
     if world > 1:
-        ids = [device.index] if device.type == "cuda" else None
-        objective = DistributedDataParallel(
-            objective, device_ids=ids, gradient_as_bucket_view=True  # avoids a second copy of all gradients
-        )
+        for parameter in objective.parameters():
+            if parameter.requires_grad:
+                dist.broadcast(parameter.data, src=0)
     start = time.time()
     history = train(objective, data, cfg, rank, world, device, log)
     train_seconds = time.time() - start
