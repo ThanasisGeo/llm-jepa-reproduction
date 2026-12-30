@@ -9,7 +9,7 @@ import torch
 from llmjepa.config import RunConfig
 from llmjepa.data import TrainSet, load_split
 from llmjepa.modeling import Objective, load
-from llmjepa.train import accumulate, objective_scale, step_batches
+from llmjepa.train import accumulate, objective_scale, step_batches, train
 
 
 def gradient(cfg, n=8):
@@ -52,6 +52,23 @@ def test_schedule_matches_paper():
     assert [len(s) for s in steps[61:63]] == [128, 64]
     assert [objective_scale(RunConfig(), len(s)) for s in steps[61:63]] == [4.0, 2.0]
     assert objective_scale(RunConfig(method="baseline"), 128) == 1.0
+
+
+@pytest.mark.parametrize("rank", [0, 8])
+def test_fp16_overflow_repeats_the_step(tiny_model_dir, monkeypatch, rank):
+    real = torch.amp.GradScaler
+    forced = dict(init_scale=2.0**40, backoff_factor=2.0**-12)
+    monkeypatch.setattr(torch.amp, "GradScaler", lambda *a, **k: real(*a, **forced, **k))
+    cfg = RunConfig(method="jepa", rank=rank, model=tiny_model_dir, amp="fp16", batch_size=2, epochs=1, lr=1e-2)
+    tokenizer, model = load(cfg)
+    before = {n: p.detach().clone() for n, p in model.named_parameters() if p.requires_grad}
+    data = TrainSet(tokenizer, load_split()[0][:6], "all", True, 1)
+    history = train(Objective(model), data, cfg, 0, 1, torch.device("cpu"), lambda _: None)
+    assert history[0]["retries"] > 0
+    assert history[-1]["step"] == 3
+    after = dict(model.named_parameters())
+    assert all(torch.isfinite(after[n]).all() for n in before)
+    assert any(not torch.equal(after[n], p) for n, p in before.items())
 
 
 def test_run_id_ignores_hardware_settings():

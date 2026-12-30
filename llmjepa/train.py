@@ -3,6 +3,7 @@
     torchrun --nproc_per_node=2 -m llmjepa.train --method jepa --rank 512 --seed 82
 
 Appends one line to results/results.jsonl and writes predictions to outputs/.
+Codes such as (D8) refer to DECISIONS.md.
 """
 
 import argparse
@@ -23,12 +24,14 @@ from .data import TrainSet, load_split
 from .evaluate import predict
 from .modeling import DTYPES, Objective, load
 
+MAX_RETRIES = 50
+
 
 def objective_scale(cfg: RunConfig, batch_examples: int) -> float:
     """Factor applied to the JEPA objective before gradient clipping.
 
     With `jepa_group` = g the loss is the *sum* of the means over groups of g examples
-    instead of the mean over the batch. This matters only through clipping.
+    instead of the mean over the batch. This matters only through clipping. (D8)
     """
     return batch_examples / cfg.jepa_group if cfg.jepa_group else 1.0
 
@@ -73,6 +76,7 @@ def accumulate(objective, data: TrainSet, index, cfg: RunConfig, rank: int, worl
 def train(objective, data: TrainSet, cfg: RunConfig, rank: int, world: int, device, log) -> list[dict]:
     params = [p for p in objective.parameters() if p.requires_grad]
     cuda = device.type == "cuda"
+    # (D9)
     optimizer = torch.optim.AdamW(params, lr=cfg.lr, weight_decay=0.0, fused=cuda)
     batches = list(step_batches(len(data), cfg, world))
     total = len(batches)
@@ -81,17 +85,24 @@ def train(objective, data: TrainSet, cfg: RunConfig, rank: int, world: int, devi
     history, start = [], time.time()
     objective.train()
     for step, index in enumerate(batches[: cfg.max_steps or None], 1):
-        losses = accumulate(objective, data, index, cfg, rank, world, device, scaler)
-        scaler.unscale_(optimizer)
-        norm = torch.nn.utils.clip_grad_norm_(params, 1.0)
-        before = scaler.get_scale()
-        scaler.step(optimizer)
-        scaler.update()
-        skipped = scaler.get_scale() < before
-        if not skipped:
-            schedule.step()
-        optimizer.zero_grad(set_to_none=True)
-        if step == 1 or step % 10 == 0 or step == total or skipped:
+        # fp16 gradients can overflow. The scaler then discards them and lowers its scale;
+        # we repeat the step so that every run makes the same number of updates. (D11)
+        for retries in range(MAX_RETRIES + 1):
+            losses = accumulate(objective, data, index, cfg, rank, world, device, scaler)
+            scaler.unscale_(optimizer)
+            norm = torch.nn.utils.clip_grad_norm_(params, 1.0)
+            if not scaler.is_enabled() and not torch.isfinite(norm):
+                raise RuntimeError(f"gradient is not finite at step {step}")
+            before = scaler.get_scale()
+            scaler.step(optimizer)
+            scaler.update()
+            optimizer.zero_grad(set_to_none=True)
+            if scaler.get_scale() >= before:
+                break
+        else:
+            raise RuntimeError(f"gradient still overflows after {MAX_RETRIES} retries at step {step}")
+        schedule.step()
+        if step == 1 or step % 10 == 0 or step == total or retries:
             if world > 1:
                 dist.all_reduce(losses)
             entry = {
@@ -99,7 +110,7 @@ def train(objective, data: TrainSet, cfg: RunConfig, rank: int, world: int, devi
                 "lm": round(losses[0].item(), 4),
                 "jepa": round(losses[1].item(), 4),
                 "grad_norm": round(norm.item(), 3),
-                "skipped": skipped,
+                "retries": retries,
             }
             history.append(entry)
             log(f"step {step}/{total} {entry} {time.time() - start:.0f}s")
@@ -173,6 +184,7 @@ def main():
     if device.type == "cuda":
         torch.cuda.empty_cache()
 
+    # The model after the last step is scored; test data never influences training. (D12)
     start = time.time()
     local = predict(model, tokenizer, test_examples[rank::world], cfg.eval_batch, cfg.max_new_tokens)
     gathered = [local]

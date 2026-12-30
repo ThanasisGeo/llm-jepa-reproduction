@@ -1,9 +1,9 @@
-"""Model loading and the training objective."""
+"""Model loading and the training objective. Codes such as (D6) refer to DECISIONS.md."""
 
 import torch
-from torch import nn
 import torch.nn.functional as F
 from peft import LoraConfig, get_peft_model
+from torch import nn
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from .config import RunConfig
@@ -17,7 +17,7 @@ def load(cfg: RunConfig):
     """Return (tokenizer, model). With LoRA the model is a PeftModel."""
     tokenizer = AutoTokenizer.from_pretrained(cfg.model)
     # Frozen weights can be stored in the autocast type. Trained weights keep `full_dtype`:
-    # in bf16 many updates of size ~lr round away, so the storage type affects the outcome.
+    # in bf16 many updates of size ~lr round away, so the storage type affects the outcome. (D11)
     dtype = DTYPES[cfg.amp] if cfg.rank else DTYPES[cfg.full_dtype]
     model = AutoModelForCausalLM.from_pretrained(cfg.model, torch_dtype=dtype)
     model.config.use_cache = False
@@ -26,7 +26,7 @@ def load(cfg: RunConfig):
         if len(tokenizer) > model.get_input_embeddings().num_embeddings:
             model.resize_token_embeddings(len(tokenizer))
     if cfg.rank:
-        # peft keeps the adapters themselves in float32.
+        # peft keeps the adapters themselves in float32. (D10, D11)
         model = get_peft_model(
             model,
             LoraConfig(
@@ -66,7 +66,7 @@ class Objective(nn.Module):
 
         views = lm.model(input_ids=view_ids, attention_mask=view_mask).last_hidden_state
         # Each view ends with an end-of-turn token. The embedding is taken one before it:
-        # the last predictor token of the text, or the last token of the code.
+        # the last predictor token of the text, or the last token of the code. (D6)
         position = view_mask.sum(dim=1) - 2
         embedding = views[torch.arange(len(views), device=views.device), position].float()
         text, code = embedding.chunk(2)

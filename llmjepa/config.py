@@ -1,4 +1,7 @@
-"""Settings of a single run, and the identity used to resume a sweep."""
+"""Settings of a single run, and the identity used to resume a sweep.
+
+Codes such as (D5) refer to DECISIONS.md, which gives the source of every value.
+"""
 
 import argparse
 import dataclasses
@@ -12,22 +15,22 @@ class RunConfig:
     # What the table varies
     method: str = "jepa"  # "baseline" or "jepa"
     rank: int = 0  # LoRA rank; 0 means full fine-tuning
-    seed: int = 82
+    seed: int = 82  # (D17)
 
-    # Fixed by the paper for Table 8
+    # Fixed by the paper for Table 8 (D3)
     lr: float = 2e-5
     epochs: int = 4
     lam: float = 1.0
-    k: int = 1  # number of predictor tokens (JEPA only)
+    k: int = 1  # number of predictor tokens, JEPA only (D4)
 
-    # Not stated in the paper; see README, "Decisions"
-    batch_size: int = 128  # global, across all GPUs and accumulation steps
-    labels: str = "all"  # "all": prompt + answer, no end token; "answer": answer + end token
-    jepa_group: int = 32  # JEPA loss is summed over groups of this many examples; 0 = plain mean
-    lora_alpha_ratio: float = 2.0
+    # Not stated in the paper
+    batch_size: int = 128  # global, across all GPUs and accumulation steps (D7)
+    labels: str = "all"  # "all": prompt + answer, no end token; "answer": answer + end token (D5)
+    jepa_group: int = 32  # JEPA loss is summed over groups of this many examples; 0 = plain mean (D8)
+    lora_alpha_ratio: float = 2.0  # (D10)
     lora_dropout: float = 0.1
 
-    # Numerics
+    # Numerics (D11)
     amp: str = "bf16"  # "bf16", "fp16" or "none"
     full_dtype: str = "bf16"  # storage type of the weights in full fine-tuning
 
@@ -37,7 +40,7 @@ class RunConfig:
     max_steps: int = 0
 
     # Do not change the result (beyond rounding), so not part of the run identity
-    model: str = "meta-llama/Llama-3.2-1B-Instruct"
+    model: str = "unsloth/Llama-3.2-1B-Instruct"  # ungated copy of Meta's weights (D1)
     micro_batch: int = 8  # examples per GPU per forward pass
     eval_batch: int = 64
     max_new_tokens: int = 128

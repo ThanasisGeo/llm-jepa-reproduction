@@ -2,15 +2,19 @@
 
 import json
 
+# Ungated copy of Llama-3.2-1B-Instruct, at a fixed revision (DECISIONS.md, D1)
+MODEL = "unsloth/Llama-3.2-1B-Instruct"
+REVISION = "5a8abab4a5d6f164389b1079fb721cfab8d7126c"
+
 CELLS = [
     "COMMIT = {commit!r}\nREPO = {repo!r}\nARGS = {args!r}",
     "!git clone -q $REPO /kaggle/tmp/repo && cd /kaggle/tmp/repo && git checkout -q $COMMIT && git log -1 --oneline\n"
     "!pip install -q -r /kaggle/tmp/repo/requirements.txt\n"
     "!nvidia-smi --query-gpu=name,memory.total --format=csv",
-    "import glob, os, shlex, shutil, subprocess, sys\n"
-    "configs = [c for c in glob.glob('/kaggle/input/**/config.json', recursive=True) if '1b-instruct' in c.lower()]\n"
-    "assert len(configs) == 1, f'expected one Llama 1B Instruct model, found {{configs}}'\n"
-    "model = os.path.dirname(configs[0])\n"
+    "import os, shlex, shutil, subprocess, sys\n"
+    "from huggingface_hub import snapshot_download\n"
+    "model = snapshot_download({model!r}, revision={revision!r},\n"
+    "                          allow_patterns=['*.json', '*.safetensors', '*.jinja'])\n"
     "# Start from the results already committed, so finished runs are skipped.\n"
     "results = '/kaggle/working/results.jsonl'\n"
     "if os.path.exists('/kaggle/tmp/repo/results/results.jsonl'):\n"
@@ -30,7 +34,9 @@ def notebook(commit: str, repo: str, args: str) -> str:
             "execution_count": None,
             "metadata": {},
             "outputs": [],
-            "source": cell.format(commit=commit, repo=repo, args=args).splitlines(keepends=True),
+            "source": cell.format(
+                commit=commit, repo=repo, args=args, model=MODEL, revision=REVISION
+            ).splitlines(keepends=True),
         }
         for cell in CELLS
     ]

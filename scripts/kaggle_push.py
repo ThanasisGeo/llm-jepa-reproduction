@@ -17,8 +17,6 @@ from pathlib import Path
 
 from make_notebook import notebook
 
-MODEL = "metaresearch/llama-3.2/transformers/1b-instruct/1"
-
 
 def run(*command: str) -> str:
     return subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip()
@@ -57,7 +55,6 @@ def main():
         "is_private": True,
         "enable_gpu": True,
         "enable_internet": True,
-        "model_sources": [MODEL],
     }
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(options.build_only or tmp)

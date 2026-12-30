@@ -1,6 +1,7 @@
 """NL-RX-SYNTH: download, split, and turn into token sequences.
 
 Source: Locascio et al., 2016 (https://arxiv.org/abs/1608.03000), MIT licence.
+Codes such as (D2) refer to DECISIONS.md.
 """
 
 import hashlib
@@ -20,12 +21,12 @@ SHA256 = {
     "src.txt": "df4cbf92812314bd98eabfd40ab345d262bce84decfb9b723a40efb541d82bf4",
     "targ.txt": "cf7c6126d2e1cbd4fbc171421dad1e7f2860f93f9153ea0eb24555d6ed5e8b67",
 }
-SPLIT_SEED = 42
+SPLIT_SEED = 42  # reproduces the paper's split exactly (D2)
 TEST_SIZE = 2000
 
 SYSTEM_PROMPT = "Convert natural language to regular expression."
 # Llama's chat template writes the current date into every prompt unless given one.
-# A fixed date keeps training and evaluation prompts identical across days.
+# A fixed date keeps training and evaluation prompts identical across days. (D15)
 DATE = "26 Jul 2024"
 END = "<|eot_id|>"
 
@@ -68,7 +69,7 @@ def _encode(tokenizer, messages, generation_prompt=False) -> list[int]:
         messages, tokenize=False, add_generation_prompt=generation_prompt, date_string=DATE
     )
     # The template already starts with a BOS token and the tokenizer adds another one.
-    # The paper's setup has both, and evaluation matches training, so we keep it.
+    # The paper's setup has both, and evaluation matches training, so we keep it. (D15)
     return tokenizer(rendered)["input_ids"]
 
 
@@ -95,6 +96,7 @@ def _prompt_messages(ex: Example) -> list[dict]:
 
 
 def make_labels(ids: list[int], prompt_length: int, end_id: int, mode: str) -> list[int]:
+    """Targets of the next-token loss; -100 marks tokens that are left out. (D5)"""
     if mode == "all":
         return [-100 if t == end_id else t for t in ids]
     return [-100] * prompt_length + ids[prompt_length:]
@@ -110,7 +112,7 @@ def pad(sequences: list[list[int]], value: int, side: str = "right") -> torch.Te
 
 
 class TrainSet:
-    """Pre-tokenised training data; `batch` assembles one padded micro-batch."""
+    """Pre-tokenised training data; `batch` assembles one padded micro-batch. (D16)"""
 
     def __init__(self, tokenizer, examples: list[Example], labels: str, jepa: bool, k: int):
         end_id = tokenizer.convert_tokens_to_ids(END)

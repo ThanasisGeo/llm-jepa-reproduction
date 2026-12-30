@@ -1,5 +1,12 @@
 from llmjepa.data import (
-    END, TrainSet, encode_code_view, encode_full, encode_prompt, encode_text_view, load_split, make_labels,
+    END,
+    TrainSet,
+    encode_code_view,
+    encode_full,
+    encode_prompt,
+    encode_text_view,
+    load_split,
+    make_labels,
 )  # fmt: skip
 
 

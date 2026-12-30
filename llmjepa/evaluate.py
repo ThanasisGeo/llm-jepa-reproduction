@@ -1,4 +1,4 @@
-"""Greedy generation and exact-match scoring."""
+"""Greedy generation, scored by exact match in train.py. (DECISIONS.md, D14)"""
 
 import torch
 
