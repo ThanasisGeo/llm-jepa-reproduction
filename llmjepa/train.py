@@ -24,6 +24,9 @@ from .data import TrainSet, load_split
 from .evaluate import predict
 from .modeling import DTYPES, Objective, load, merge_adapters
 
+# Loss scaling for fp16 (D11). torch's GradScaler has no CUDA support for bf16 gradients.
+INITIAL_SCALE = 2.0**16
+BACKOFF = 0.5
 MAX_RETRIES = 50
 
 
@@ -48,7 +51,7 @@ def step_batches(n: int, cfg: RunConfig, world: int):
                 yield index
 
 
-def accumulate(objective, data: TrainSet, index, cfg: RunConfig, rank: int, world: int, device, scaler):
+def accumulate(objective, data: TrainSet, index, cfg: RunConfig, rank: int, world: int, device, loss_scale=1.0):
     """Accumulate the gradient of one global batch; return the (local) LM and JEPA loss terms."""
     tokens = data.target_count(index)
     scale = objective_scale(cfg, len(index))
@@ -68,7 +71,7 @@ def accumulate(objective, data: TrainSet, index, cfg: RunConfig, rank: int, worl
             lm, jepa = ce / tokens, distance / len(index)
             # DDP averages over processes; multiply by their number to get the sum.
             loss = scale * (lm + cfg.lam * jepa) * world
-            scaler.scale(loss).backward()
+            (loss * loss_scale).backward()
         totals += torch.stack([lm.detach(), jepa.detach()])
     return totals
 
@@ -81,24 +84,27 @@ def train(objective, data: TrainSet, cfg: RunConfig, rank: int, world: int, devi
     batches = list(step_batches(len(data), cfg, world))
     total = len(batches)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda s: max(0.0, (total - s) / total))
-    scaler = torch.amp.GradScaler(device.type, enabled=cfg.amp == "fp16")
+    loss_scale = INITIAL_SCALE if cfg.amp == "fp16" else 1.0
     history, start = [], time.time()
     objective.train()
     for step, index in enumerate(batches[: cfg.max_steps or None], 1):
-        # fp16 gradients can overflow. The scaler then discards them and lowers its scale;
-        # we repeat the step so that every run makes the same number of updates. (D11)
+        # fp16 gradients can overflow. We then lower the scale and repeat the step, so that
+        # every run makes the same number of updates. (D11)
         for retries in range(MAX_RETRIES + 1):
-            losses = accumulate(objective, data, index, cfg, rank, world, device, scaler)
-            scaler.unscale_(optimizer)
+            losses = accumulate(objective, data, index, cfg, rank, world, device, loss_scale)
+            if loss_scale != 1.0:
+                torch._foreach_div_([p.grad for p in params if p.grad is not None], loss_scale)
+            # The gradients are already averaged over the GPUs, so all of them take the same branch.
             norm = torch.nn.utils.clip_grad_norm_(params, 1.0)
-            if not scaler.is_enabled() and not torch.isfinite(norm):
-                raise RuntimeError(f"gradient is not finite at step {step}")
-            before = scaler.get_scale()
-            scaler.step(optimizer)
-            scaler.update()
+            finite = bool(torch.isfinite(norm))
+            if finite:
+                optimizer.step()
             optimizer.zero_grad(set_to_none=True)
-            if scaler.get_scale() >= before:
+            if finite:
                 break
+            if cfg.amp != "fp16":
+                raise RuntimeError(f"gradient is not finite at step {step}")
+            loss_scale *= BACKOFF
         else:
             raise RuntimeError(f"gradient still overflows after {MAX_RETRIES} retries at step {step}")
         schedule.step()
@@ -170,10 +176,14 @@ def main():
     objective = Objective(model)
     if world > 1:
         ids = [device.index] if device.type == "cuda" else None
-        objective = DistributedDataParallel(objective, device_ids=ids)
+        objective = DistributedDataParallel(
+            objective, device_ids=ids, gradient_as_bucket_view=True  # avoids a second copy of all gradients
+        )
     start = time.time()
     history = train(objective, data, cfg, rank, world, device, log)
     train_seconds = time.time() - start
+    peak_gb = torch.cuda.max_memory_allocated() / 1e9 if device.type == "cuda" else 0.0
+    log(f"trained in {train_seconds:.0f}s, peak memory {peak_gb:.1f} GB")
 
     del objective
     model.gradient_checkpointing_disable()
@@ -204,6 +214,7 @@ def main():
             "prefix_accuracy": prefix / len(test_examples),
             "trainable_share": round(share, 4),
             "train_seconds": round(train_seconds),
+            "peak_gb": round(peak_gb, 1),
             "eval_seconds": round(time.time() - start),
             "device": torch.cuda.get_device_name() if device.type == "cuda" else "cpu",
             "world": world,

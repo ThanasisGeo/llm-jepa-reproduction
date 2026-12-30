@@ -17,8 +17,7 @@ def gradient(cfg, n=8):
     tokenizer, model = load(cfg)
     data = TrainSet(tokenizer, load_split()[0][:n], cfg.labels, cfg.method == "jepa", cfg.k)
     objective = Objective(model)
-    scaler = torch.amp.GradScaler("cpu", enabled=False)
-    accumulate(objective, data, np.arange(n), cfg, 0, 1, torch.device("cpu"), scaler)
+    accumulate(objective, data, np.arange(n), cfg, 0, 1, torch.device("cpu"))
     return torch.cat([p.grad.flatten() for p in model.parameters() if p.grad is not None]), model
 
 
@@ -67,9 +66,8 @@ def test_schedule_matches_paper():
 
 @pytest.mark.parametrize("rank", [0, 8])
 def test_fp16_overflow_repeats_the_step(tiny_model_dir, monkeypatch, rank):
-    real = torch.amp.GradScaler
-    forced = dict(init_scale=2.0**40, backoff_factor=2.0**-12)
-    monkeypatch.setattr(torch.amp, "GradScaler", lambda *a, **k: real(*a, **forced, **k))
+    monkeypatch.setattr("llmjepa.train.INITIAL_SCALE", 2.0**40)
+    monkeypatch.setattr("llmjepa.train.BACKOFF", 2.0**-12)
     cfg = RunConfig(method="jepa", rank=rank, model=tiny_model_dir, amp="fp16", batch_size=2, epochs=1, lr=1e-2)
     tokenizer, model = load(cfg)
     before = {n: p.detach().clone() for n, p in model.named_parameters() if p.requires_grad}
