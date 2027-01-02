@@ -81,8 +81,8 @@ the spread between seeds, so our runs will probably not settle it either.
 ## D5 Which tokens the model learns from
 
 **Open. Proposal: run `--labels all` (what the authors ran) first. Every run records both exact match and "starts with
-the right regex", which shows how much of a gap comes from not stopping. Then decide on `--labels answer` (what they
-probably meant).**
+the right regex", which shows how much of a gap comes from not stopping. Then decide on `--labels answer` (the
+usual way to fine-tune).**
 
 | `--labels` | Prompt | Regex | End token after the regex |
 |---|---|---|---|
@@ -90,12 +90,17 @@ probably meant).**
 | `all_end` | trained | trained | trained |
 | `answer` | not trained | trained | trained |
 
-**What the authors ran.** The paper does not say; Eq. 1 (p. 3) is written for the whole sequence. Their code first
-computes labels for the regex only, but then uses a batching helper ([finetune.py#L931](https://github.com/galilai-group/llm-jepa/blob/ea0017c654ad917066ff32afc88276bea8ca5f7e/finetune.py#L931))
-that replaces them with a copy of the input. The helper leaves out padding, and the padding token was set to the
-end-of-turn token ([finetune.py#L451](https://github.com/galilai-group/llm-jepa/blob/ea0017c654ad917066ff32afc88276bea8ca5f7e/finetune.py#L451)), so the end token is left out too. An option that
-keeps the intended labels came in April 2026 ([finetune.py#L928](https://github.com/galilai-group/llm-jepa/blob/ea0017c654ad917066ff32afc88276bea8ca5f7e/finetune.py#L928)), after the paper, and is
-off by default. So Table 8 was almost certainly made with `all`.
+**What the authors ran.** The paper does not say; Eq. 1 (p. 3) is written for the whole sequence. Their code has two
+separate flaws, explained step by step in [docs/end-token.md](docs/end-token.md):
+
+1. It first computes labels for the regex only, and these already leave out the end token
+   ([finetune.py#L254-L290](https://github.com/galilai-group/llm-jepa/blob/ea0017c654ad917066ff32afc88276bea8ca5f7e/finetune.py#L254-L290)).
+2. A batching helper ([finetune.py#L931](https://github.com/galilai-group/llm-jepa/blob/ea0017c654ad917066ff32afc88276bea8ca5f7e/finetune.py#L931)) then replaces them with a copy of the whole input,
+   without padding. The padding token was set to the end-of-turn token
+   ([finetune.py#L451](https://github.com/galilai-group/llm-jepa/blob/ea0017c654ad917066ff32afc88276bea8ca5f7e/finetune.py#L451)), so the end token is left out again.
+
+Options that fix both came in April 2026, after the paper: `--unmask_assistant_special_tokens` and
+`--use_default_data_collator`. They are off by default, so Table 8 was almost certainly made with `all`.
 
 **What it does to the results.** A lot. An independent rerun of full fine-tuning (5 seeds) is described in
 [pull request 11](https://github.com/galilai-group/llm-jepa/pull/11) on the authors' repository, with
@@ -115,7 +120,8 @@ person, the pull request is still open, and it does not cover LoRA.
 
 **Comment on `--labels answer`.**
 
-- For: it is the usual way to fine-tune, it is very probably what the authors intended, and it scores best.
+- For: it is the usual way to fine-tune, it is what the authors' two later options give together, and it scores best
+  in that rerun.
 - Against using it alone: it is a different experiment. We would expect about 86% for both methods in full fine-tuning,
   which would neither confirm nor contradict Table 8.
 - The two answer different questions. `all` tests whether Table 8 can be reproduced; `answer` tests whether its conclusion holds without the
