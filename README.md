@@ -26,7 +26,7 @@ There are 12 cells (LoRA rank 32, 64, 128, 256, 512 and full fine-tuning, each w
 | Path | Purpose |
 |---|---|
 | `DECISIONS.md` | every setting, its source and its status |
-| `docs/end-token.md` | why the model often does not stop, explained with an example |
+| `END_TOKEN.md` | why the model often does not stop, explained with an example |
 | `llmjepa/config.py` | settings of one run, and its id |
 | `llmjepa/data.py` | dataset download, split and tokenisation |
 | `llmjepa/modeling.py` | model, LoRA and loss |

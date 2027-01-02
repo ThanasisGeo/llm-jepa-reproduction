@@ -91,7 +91,7 @@ usual way to fine-tune).**
 | `answer` | not trained | trained | trained |
 
 **What the authors ran.** The paper does not say; Eq. 1 (p. 3) is written for the whole sequence. Their code has two
-separate flaws, explained step by step in [docs/end-token.md](docs/end-token.md):
+separate flaws, explained step by step in [END_TOKEN.md](END_TOKEN.md):
 
 1. It first computes labels for the regex only, and these already leave out the end token
    ([finetune.py#L254-L290](https://github.com/galilai-group/llm-jepa/blob/ea0017c654ad917066ff32afc88276bea8ca5f7e/finetune.py#L254-L290)).
